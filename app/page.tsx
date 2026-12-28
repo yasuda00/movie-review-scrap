@@ -1,9 +1,13 @@
 import NextLink from "next/link";
 import { Card, Chip, Separator } from "@heroui/react";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 export default function Home() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4 py-16">
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 py-16">
+      <div className="absolute top-4 right-4">
+        <ThemeToggle />
+      </div>
       <Card className="w-full max-w-lg shadow-sm">
         <Card.Header className="flex flex-col gap-2">
           <div className="flex items-center gap-2">

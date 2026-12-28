@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Avatar, Card, Chip, Separator, Skeleton, Surface } from "@heroui/react";
 import { auth } from "@/lib/auth/server";
 import { SignOutButton } from "@/components/auth/sign-out-button";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 function getInitials(name?: string | null, email?: string | null): string {
   const source = (name?.trim() || email?.trim() || "U").toUpperCase();
@@ -63,6 +64,7 @@ async function DashboardContent() {
               ) : null}
               <Avatar.Fallback>{initials}</Avatar.Fallback>
             </Avatar>
+            <ThemeToggle />
             <SignOutButton />
           </div>
         </div>
