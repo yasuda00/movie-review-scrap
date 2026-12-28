@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Spinner } from "@heroui/react";
+import { Button, Spinner, toast } from "@heroui/react";
 import { authClient } from "@/lib/auth/client";
+import { getAuthErrorMessage } from "@/lib/auth/schemas";
 
 export function SignOutButton() {
   const router = useRouter();
@@ -12,9 +13,19 @@ export function SignOutButton() {
   async function handleSignOut() {
     setIsPending(true);
     try {
-      await authClient.signOut();
+      const result = await authClient.signOut();
+      if (result?.error) {
+        toast.danger("Sign out failed", {
+          description: getAuthErrorMessage(result.error, "Unable to sign out."),
+        });
+        return;
+      }
       router.replace("/auth/sign-in");
       router.refresh();
+    } catch (err) {
+      toast.danger("Sign out failed", {
+        description: getAuthErrorMessage(err, "Unable to sign out."),
+      });
     } finally {
       setIsPending(false);
     }

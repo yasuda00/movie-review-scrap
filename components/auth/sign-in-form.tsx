@@ -4,7 +4,6 @@ import { useState, type FormEvent } from "react";
 import NextLink from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  Alert,
   Button,
   Card,
   FieldError,
@@ -14,6 +13,7 @@ import {
   Separator,
   Spinner,
   TextField,
+  toast,
 } from "@heroui/react";
 import { authClient } from "@/lib/auth/client";
 import { getAuthErrorMessage, signInSchema, toFieldErrors } from "@/lib/auth/schemas";
@@ -29,7 +29,6 @@ export function SignInForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
-  const [formError, setFormError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
 
   const clearFieldError = (field: string) => {
@@ -43,7 +42,6 @@ export function SignInForm() {
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setFormError(null);
 
     const formData = new FormData(e.currentTarget);
     const parsed = signInSchema.safeParse({
@@ -66,9 +64,12 @@ export function SignInForm() {
       });
 
       if (result?.error) {
-        setFormError(
-          getAuthErrorMessage(result.error, "Invalid email or password.")
-        );
+        toast.danger("Sign in failed", {
+          description: getAuthErrorMessage(
+            result.error,
+            "Invalid email or password."
+          ),
+        });
         return;
       }
 
@@ -76,7 +77,9 @@ export function SignInForm() {
       router.replace(target);
       router.refresh();
     } catch (err) {
-      setFormError(getAuthErrorMessage(err, "Invalid email or password."));
+      toast.danger("Sign in failed", {
+        description: getAuthErrorMessage(err, "Invalid email or password."),
+      });
     } finally {
       setIsPending(false);
     }
@@ -94,16 +97,6 @@ export function SignInForm() {
       </Card.Header>
 
       <Card.Content className="flex flex-col gap-4 pt-2">
-        {formError ? (
-          <Alert status="danger" role="alert">
-            <Alert.Indicator />
-            <Alert.Content>
-              <Alert.Title>Sign in failed</Alert.Title>
-              <Alert.Description>{formError}</Alert.Description>
-            </Alert.Content>
-          </Alert>
-        ) : null}
-
         <Form
           className="flex flex-col gap-4"
           validationBehavior="aria"

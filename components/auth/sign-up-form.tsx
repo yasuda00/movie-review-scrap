@@ -4,7 +4,6 @@ import { useState, type FormEvent } from "react";
 import NextLink from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Alert,
   Button,
   Card,
   Description,
@@ -15,6 +14,7 @@ import {
   Separator,
   Spinner,
   TextField,
+  toast,
 } from "@heroui/react";
 import { authClient } from "@/lib/auth/client";
 import { getAuthErrorMessage, signUpSchema, toFieldErrors } from "@/lib/auth/schemas";
@@ -22,7 +22,6 @@ import { getAuthErrorMessage, signUpSchema, toFieldErrors } from "@/lib/auth/sch
 export function SignUpForm() {
   const router = useRouter();
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
-  const [formError, setFormError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
 
   const clearFieldError = (field: string) => {
@@ -36,7 +35,6 @@ export function SignUpForm() {
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setFormError(null);
 
     const formData = new FormData(e.currentTarget);
     const parsed = signUpSchema.safeParse({
@@ -62,18 +60,21 @@ export function SignUpForm() {
       });
 
       if (result?.error) {
-        setFormError(
-          getAuthErrorMessage(result.error, "Unable to create your account.")
-        );
+        toast.danger("Sign up failed", {
+          description: getAuthErrorMessage(
+            result.error,
+            "Unable to create your account."
+          ),
+        });
         return;
       }
 
       router.replace("/dashboard");
       router.refresh();
     } catch (err) {
-      setFormError(
-        getAuthErrorMessage(err, "Unable to create your account.")
-      );
+      toast.danger("Sign up failed", {
+        description: getAuthErrorMessage(err, "Unable to create your account."),
+      });
     } finally {
       setIsPending(false);
     }
@@ -91,16 +92,6 @@ export function SignUpForm() {
       </Card.Header>
 
       <Card.Content className="flex flex-col gap-4 pt-2">
-        {formError ? (
-          <Alert status="danger" role="alert">
-            <Alert.Indicator />
-            <Alert.Content>
-              <Alert.Title>Sign up failed</Alert.Title>
-              <Alert.Description>{formError}</Alert.Description>
-            </Alert.Content>
-          </Alert>
-        ) : null}
-
         <Form
           className="flex flex-col gap-4"
           validationBehavior="aria"
