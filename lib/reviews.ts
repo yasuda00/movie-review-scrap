@@ -128,38 +128,89 @@ export function normalizeReviewUrl(
   return parsed.toString();
 }
 
+export interface SourceUrlCandidate {
+  url: string;
+  title?: string | null;
+  description?: string | null;
+}
+
+function extractYears(text: string): number[] {
+  const matches = text.matchAll(/(?:^|[^0-9])(19\d{2}|20\d{2})(?=$|[^0-9])/g);
+  return Array.from(matches, (m) => Number(m[1]));
+}
+
 export function pickBestSourceUrl(
   source: ReviewSource,
-  urls: string[]
+  candidatesInput: Array<string | SourceUrlCandidate>,
+  movie?: Pick<MovieTarget, "releaseYear">
 ): string | null {
   const expectedDomain = REVIEW_SOURCE_META[source].domain;
-  const candidates = urls.filter((url) => {
-    try {
-      const host = new URL(url).hostname.toLowerCase();
-      return host === expectedDomain || host.endsWith(`.${expectedDomain}`);
-    } catch {
-      return false;
-    }
-  });
+  const candidates = candidatesInput
+    .map((entry) => (typeof entry === "string" ? { url: entry } : entry))
+    .flatMap((entry) => {
+      try {
+        const parsed = new URL(entry.url);
+        const host = parsed.hostname.toLowerCase();
+        if (host !== expectedDomain && !host.endsWith(`.${expectedDomain}`)) {
+          return [];
+        }
+        return [{ ...entry, parsed }];
+      } catch {
+        return [];
+      }
+    });
 
   if (candidates.length === 0) return null;
 
-  const preferredPatterns: Record<ReviewSource, RegExp[]> = {
-    imdb: [/\/title\/tt\d+\/reviews/i, /\/title\/tt\d+/i],
-    rotten_tomatoes: [/\/m\/[^/]+\/reviews/i, /\/m\/[^/]+/i],
-    metacritic: [
-      /\/movie\/[^/]+\/(user|critic)-reviews/i,
-      /\/movie\/[^/]+/i,
-    ],
-    letterboxd: [/\/film\/[^/]+\/reviews/i, /\/film\/[^/]+/i],
+  const rootPatterns: Record<ReviewSource, RegExp> = {
+    imdb: /^\/title\/tt\d+/i,
+    rotten_tomatoes: /^\/m\/[^/]+/i,
+    metacritic: /^\/movie\/[^/]+/i,
+    letterboxd: /^\/film\/[^/]+/i,
   };
 
-  for (const pattern of preferredPatterns[source]) {
-    const match = candidates.find((url) => pattern.test(url));
-    if (match) {
-      return normalizeReviewUrl(source, match);
-    }
-  }
+  const reviewPatterns: Record<ReviewSource, RegExp> = {
+    imdb: /^\/title\/tt\d+\/reviews/i,
+    rotten_tomatoes: /^\/m\/[^/]+\/reviews/i,
+    metacritic: /^\/movie\/[^/]+\/(user|critic)-reviews/i,
+    letterboxd: /^\/film\/[^/]+\/reviews/i,
+  };
 
-  return normalizeReviewUrl(source, candidates[0]);
+  const targetYear = movie?.releaseYear ?? null;
+
+  const scored = candidates.map((candidate, index) => {
+    const pathname = candidate.parsed.pathname;
+    let score = 0;
+
+    if (rootPatterns[source].test(pathname)) score += 10;
+    if (reviewPatterns[source].test(pathname)) score += 2;
+
+    if (targetYear !== null) {
+      const pathYears = extractYears(pathname);
+      if (pathYears.length > 0) {
+        if (pathYears.includes(targetYear)) {
+          score += 20;
+        } else if (pathYears.every((y) => Math.abs(y - targetYear) > 1)) {
+          score -= 50;
+        }
+      } else {
+        const metaYears = extractYears(
+          `${candidate.title ?? ""} ${candidate.description ?? ""}`
+        );
+        if (metaYears.includes(targetYear)) {
+          score += 10;
+        } else if (
+          metaYears.length > 0 &&
+          metaYears.every((y) => Math.abs(y - targetYear) > 1)
+        ) {
+          score -= 15;
+        }
+      }
+    }
+
+    return { candidate, score, index };
+  });
+
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  return normalizeReviewUrl(source, scored[0].candidate.url);
 }

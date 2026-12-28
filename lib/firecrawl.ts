@@ -78,19 +78,32 @@ export async function discoverSourceReviewUrl(
     limit: 5,
   });
 
-  const urls = (searchData.web ?? [])
-    .map((item) => {
-      if ("url" in item && typeof item.url === "string") {
-        return item.url;
+  const candidates = (searchData.web ?? []).flatMap((item) => {
+    if ("url" in item && typeof item.url === "string") {
+      return [
+        {
+          url: item.url,
+          title: "title" in item ? (item.title ?? null) : null,
+          description: "description" in item ? (item.description ?? null) : null,
+        },
+      ];
+    }
+    if ("metadata" in item && item.metadata) {
+      const url = item.metadata.sourceURL ?? item.metadata.url ?? null;
+      if (url) {
+        return [
+          {
+            url,
+            title: item.metadata.title ?? null,
+            description: item.metadata.description ?? null,
+          },
+        ];
       }
-      if ("metadata" in item && item.metadata) {
-        return item.metadata.sourceURL ?? item.metadata.url ?? null;
-      }
-      return null;
-    })
-    .filter((u): u is string => Boolean(u));
+    }
+    return [];
+  });
 
-  return pickBestSourceUrl(source, urls);
+  return pickBestSourceUrl(source, candidates, movie);
 }
 
 function cleanExtractedReviews(
