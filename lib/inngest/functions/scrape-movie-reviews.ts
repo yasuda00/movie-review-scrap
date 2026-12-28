@@ -58,6 +58,18 @@ export const scrapeMovieReviews = inngest.createFunction(
         if (succeeded) succeededSources += 1;
         totalReviews += result.reviews.length;
 
+        if (!succeeded) {
+          console.error("[scrape-movie-reviews] source failed", {
+            scrapeRunId,
+            movieId: movie.id,
+            title: movie.title,
+            releaseYear: movie.releaseYear,
+            source: result.source,
+            url: result.url,
+            error: result.error,
+          });
+        }
+
         sourceStatuses[result.source] = {
           status: succeeded ? "completed" : "failed",
           url: result.url,

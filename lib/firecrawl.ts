@@ -1,4 +1,4 @@
-import { Firecrawl } from "firecrawl";
+import { Firecrawl, SdkError } from "firecrawl";
 import { z } from "zod";
 import {
   REVIEW_SOURCE_META,
@@ -103,7 +103,18 @@ export async function discoverSourceReviewUrl(
     return [];
   });
 
-  return pickBestSourceUrl(source, candidates, movie);
+  const picked = pickBestSourceUrl(source, candidates, movie);
+  if (!picked) {
+    console.error("[firecrawl:discover] no matching review URL", {
+      source,
+      movie: { title: movie.title, releaseYear: movie.releaseYear },
+      query,
+      candidateCount: candidates.length,
+      candidateUrls: candidates.map((c) => c.url),
+    });
+  }
+
+  return picked;
 }
 
 function cleanExtractedReviews(
@@ -134,15 +145,26 @@ function cleanExtractedReviews(
   return cleaned;
 }
 
+function truncateForLog(value: unknown, maxLen = 300): string | null {
+  if (value === undefined || value === null) return null;
+  try {
+    const text = typeof value === "string" ? value : JSON.stringify(value);
+    return text.length > maxLen ? `${text.slice(0, maxLen)}…` : text;
+  } catch {
+    return String(value).slice(0, maxLen);
+  }
+}
+
 export async function scrapeReviewsFromSource(
   source: ReviewSource,
   movie: MovieTarget
 ): Promise<SourceScrapeResult> {
   const meta = REVIEW_SOURCE_META[source];
+  let discoveredUrl: string | null = null;
 
   try {
-    const url = await discoverSourceReviewUrl(source, movie);
-    if (!url) {
+    discoveredUrl = await discoverSourceReviewUrl(source, movie);
+    if (!discoveredUrl) {
       return {
         source,
         url: null,
@@ -151,6 +173,7 @@ export async function scrapeReviewsFromSource(
       };
     }
 
+    const url = discoveredUrl;
     const yearLabel = movie.releaseYear ? ` (${movie.releaseYear})` : "";
     const prompt = [
       `Extract up to 12 distinct user or critic reviews for the movie "${movie.title}"${yearLabel} from this ${meta.label} page.`,
@@ -171,34 +194,96 @@ export async function scrapeReviewsFromSource(
       timeout: 45000,
     });
 
+    const docMeta = {
+      requestedUrl: url,
+      finalUrl: doc.metadata?.url ?? null,
+      statusCode: doc.metadata?.statusCode ?? null,
+      proxyUsed: doc.metadata?.proxyUsed ?? null,
+      pageTitle: doc.metadata?.title ?? null,
+      scrapeId: doc.metadata?.scrapeId ?? null,
+      metadataError: doc.metadata?.error ?? null,
+      warning: doc.warning ?? null,
+    };
+
+    const detailSuffix = [
+      docMeta.statusCode ? `HTTP ${docMeta.statusCode}` : null,
+      docMeta.metadataError,
+      docMeta.warning,
+    ]
+      .filter(Boolean)
+      .join(" — ");
+
     const parsed = extractedReviewsPayloadSchema.safeParse(doc.json);
     if (!parsed.success) {
+      console.error("[firecrawl:scrape] schema parse failed", {
+        source,
+        movie: { title: movie.title, releaseYear: movie.releaseYear },
+        ...docMeta,
+        jsonType: doc.json === null ? "null" : typeof doc.json,
+        jsonPreview: truncateForLog(doc.json),
+        issues: parsed.error.issues.slice(0, 5),
+      });
+
       return {
         source,
         url,
         reviews: [],
-        error: `Could not extract structured reviews from ${meta.label}.`,
+        error: detailSuffix
+          ? `Could not extract structured reviews from ${meta.label} (${detailSuffix}).`
+          : `Could not extract structured reviews from ${meta.label}.`,
       };
     }
 
     const reviews = cleanExtractedReviews(parsed.data.reviews);
+    if (reviews.length === 0) {
+      console.error("[firecrawl:scrape] zero reviews after extraction", {
+        source,
+        movie: { title: movie.title, releaseYear: movie.releaseYear },
+        ...docMeta,
+        rawReviewCount: parsed.data.reviews.length,
+      });
+    }
+
     return {
       source,
       url,
       reviews,
       error:
         reviews.length === 0
-          ? `No reviews were found on the ${meta.label} page.`
+          ? detailSuffix
+            ? `No reviews were found on the ${meta.label} page (${detailSuffix}).`
+            : `No reviews were found on the ${meta.label} page.`
           : null,
     };
   } catch (err) {
+    const isSdkError = err instanceof SdkError;
     const message =
       err instanceof Error ? err.message : `Failed to scrape ${meta.label}`;
+
+    console.error("[firecrawl:scrape] exception", {
+      source,
+      movie: { title: movie.title, releaseYear: movie.releaseYear },
+      url: discoveredUrl,
+      errorName: err instanceof Error ? err.name : typeof err,
+      message,
+      status: isSdkError ? (err.status ?? null) : null,
+      code: isSdkError ? (err.code ?? null) : null,
+      requestId: isSdkError ? (err.requestId ?? null) : null,
+      jobId: isSdkError ? (err.jobId ?? null) : null,
+      details: isSdkError ? truncateForLog(err.details) : null,
+    });
+
+    const sdkTag = isSdkError
+      ? [err.status ? `HTTP ${err.status}` : null, err.code]
+          .filter(Boolean)
+          .join(" ")
+      : "";
+
     return {
       source,
-      url: null,
+      url: discoveredUrl,
       reviews: [],
-      error: message,
+      error: sdkTag ? `${message} (${sdkTag})` : message,
     };
   }
 }

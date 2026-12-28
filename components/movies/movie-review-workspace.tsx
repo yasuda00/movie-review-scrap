@@ -564,10 +564,14 @@ export function MovieReviewWorkspace({
                             {meta.label}
                           </p>
                           {state?.error ? (
-                            <p className="line-clamp-1 text-xs text-danger">
+                            <p
+                              className="break-words text-xs text-danger"
+                              title={state.error}
+                            >
                               {state.error}
                             </p>
-                          ) : state?.url ? (
+                          ) : null}
+                          {state?.url ? (
                             <a
                               className="block truncate text-xs text-accent hover:underline"
                               href={state.url}
@@ -576,14 +580,14 @@ export function MovieReviewWorkspace({
                             >
                               Open source page
                             </a>
-                          ) : (
+                          ) : !state?.error ? (
                             <p className="text-xs text-muted">
                               {state?.status === "scraping" ||
                               state?.status === "pending"
                                 ? "Waiting for Firecrawl..."
                                 : "No source URL"}
                             </p>
-                          )}
+                          ) : null}
                         </div>
                         <Chip
                           color={statusColor(state?.status ?? "pending")}
