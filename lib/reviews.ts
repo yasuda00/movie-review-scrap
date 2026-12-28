@@ -1,0 +1,165 @@
+import { z } from "zod";
+
+export const REVIEW_SOURCES = [
+  "imdb",
+  "rotten_tomatoes",
+  "metacritic",
+  "letterboxd",
+] as const;
+
+export type ReviewSource = (typeof REVIEW_SOURCES)[number];
+
+export const REVIEW_SOURCE_META: Record<
+  ReviewSource,
+  { label: string; domain: string; searchHint: string }
+> = {
+  imdb: {
+    label: "IMDb",
+    domain: "imdb.com",
+    searchHint: "user reviews",
+  },
+  rotten_tomatoes: {
+    label: "Rotten Tomatoes",
+    domain: "rottentomatoes.com",
+    searchHint: "reviews",
+  },
+  metacritic: {
+    label: "Metacritic",
+    domain: "metacritic.com",
+    searchHint: "user reviews",
+  },
+  letterboxd: {
+    label: "Letterboxd",
+    domain: "letterboxd.com",
+    searchHint: "reviews",
+  },
+};
+
+export type SourceScrapeState = "pending" | "scraping" | "completed" | "failed";
+
+export type SourceStatus = {
+  status: SourceScrapeState;
+  url: string | null;
+  count: number;
+  error: string | null;
+};
+
+export type SourceStatuses = Record<ReviewSource, SourceStatus>;
+
+export function createInitialSourceStatuses(
+  initialState: SourceScrapeState = "pending"
+): SourceStatuses {
+  return {
+    imdb: { status: initialState, url: null, count: 0, error: null },
+    rotten_tomatoes: { status: initialState, url: null, count: 0, error: null },
+    metacritic: { status: initialState, url: null, count: 0, error: null },
+    letterboxd: { status: initialState, url: null, count: 0, error: null },
+  };
+}
+
+export const extractedReviewItemSchema = z.object({
+  author: z.string().nullable().optional(),
+  title: z.string().nullable().optional(),
+  rating: z.string().nullable().optional(),
+  content: z.string().min(1),
+  publishedAt: z.string().nullable().optional(),
+});
+
+export const extractedReviewsPayloadSchema = z.object({
+  reviews: z.array(extractedReviewItemSchema),
+});
+
+export type ExtractedReviewItem = z.infer<typeof extractedReviewItemSchema>;
+
+export interface MovieTarget {
+  title: string;
+  releaseYear: number | null;
+  imdbId: string | null;
+}
+
+export function normalizeReviewUrl(
+  source: ReviewSource,
+  rawUrl: string
+): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return rawUrl;
+  }
+
+  const path = parsed.pathname.replace(/\/+$/, "");
+
+  if (source === "imdb") {
+    const titleMatch = /^(\/title\/tt\d+)/i.exec(path);
+    if (titleMatch) {
+      return `https://www.imdb.com${titleMatch[1]}/reviews/`;
+    }
+    return parsed.toString();
+  }
+
+  if (source === "rotten_tomatoes") {
+    const movieMatch = /^(\/m\/[^/]+)/i.exec(path);
+    if (movieMatch && !path.toLowerCase().includes("/reviews")) {
+      return `https://www.rottentomatoes.com${movieMatch[1]}/reviews`;
+    }
+    return parsed.toString();
+  }
+
+  if (source === "metacritic") {
+    const movieMatch = /^(\/movie\/[^/]+)/i.exec(path);
+    if (
+      movieMatch &&
+      !path.toLowerCase().includes("reviews")
+    ) {
+      return `https://www.metacritic.com${movieMatch[1]}/user-reviews/`;
+    }
+    return parsed.toString();
+  }
+
+  if (source === "letterboxd") {
+    const filmMatch = /^(\/film\/[^/]+)/i.exec(path);
+    if (filmMatch && !path.toLowerCase().includes("/reviews")) {
+      return `https://letterboxd.com${filmMatch[1]}/reviews/`;
+    }
+    return parsed.toString();
+  }
+
+  return parsed.toString();
+}
+
+export function pickBestSourceUrl(
+  source: ReviewSource,
+  urls: string[]
+): string | null {
+  const expectedDomain = REVIEW_SOURCE_META[source].domain;
+  const candidates = urls.filter((url) => {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      return host === expectedDomain || host.endsWith(`.${expectedDomain}`);
+    } catch {
+      return false;
+    }
+  });
+
+  if (candidates.length === 0) return null;
+
+  const preferredPatterns: Record<ReviewSource, RegExp[]> = {
+    imdb: [/\/title\/tt\d+\/reviews/i, /\/title\/tt\d+/i],
+    rotten_tomatoes: [/\/m\/[^/]+\/reviews/i, /\/m\/[^/]+/i],
+    metacritic: [
+      /\/movie\/[^/]+\/(user|critic)-reviews/i,
+      /\/movie\/[^/]+/i,
+    ],
+    letterboxd: [/\/film\/[^/]+\/reviews/i, /\/film\/[^/]+/i],
+  };
+
+  for (const pattern of preferredPatterns[source]) {
+    const match = candidates.find((url) => pattern.test(url));
+    if (match) {
+      return normalizeReviewUrl(source, match);
+    }
+  }
+
+  return normalizeReviewUrl(source, candidates[0]);
+}

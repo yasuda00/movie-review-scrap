@@ -15,3 +15,14 @@ export const movieReviewScrapeRequested = eventType(
     }),
   }
 );
+
+export const movieReviewsScrapeRequested = eventType(
+  "movie-reviews/scrape.requested",
+  {
+    schema: z.object({
+      scrapeRunId: z.number().int().positive(),
+      movieId: z.number().int().positive(),
+      requestedBy: z.string().min(1),
+    }),
+  }
+);

@@ -5,22 +5,52 @@ capabilities {
   +postgresDriver
 }
 
-model User {
-  id        Int                @id @default(autoincrement())
-  email     String             @unique
-  username  String?
-  name      String?
-  posts     Post[]
-  createdAt DateTime           @default(now()) @onCreate(now())
-  updatedAt temporal.UpdatedAt
+model Movie {
+  id          Int         @id @default(autoincrement())
+  tmdbId      Int         @unique
+  imdbId      String?
+  title       String
+  releaseYear Int?
+  overview    String?
+  posterPath  String?
+  tmdbRating  Float?
+  scrapeRuns  ScrapeRun[]
+  reviews     Review[]
+  createdAt   DateTime    @default(now()) @onCreate(now())
+  updatedAt   DateTime    @default(now()) @onCreate(now()) @onUpdate(now())
 }
 
-model Post {
-  id        Int                @id @default(autoincrement())
-  title     String
-  content   String?
-  author    User               @relation(fields: [authorId], references: [id])
-  authorId  Int
-  createdAt DateTime           @default(now()) @onCreate(now())
-  updatedAt temporal.UpdatedAt
+model ScrapeRun {
+  id             Int      @id @default(autoincrement())
+  movieId        Int
+  movie          Movie    @relation(fields: [movieId], references: [id], onDelete: Cascade)
+  requestedBy    String
+  status         String
+  sourceStatuses Json
+  error          String?
+  reviews        Review[]
+  createdAt      DateTime @default(now()) @onCreate(now())
+  updatedAt      DateTime @default(now()) @onCreate(now()) @onUpdate(now())
+
+  @@index([movieId, sort(createdAt, Desc)])
+  @@index([requestedBy, sort(createdAt, Desc)])
+}
+
+model Review {
+  id          Int       @id @default(autoincrement())
+  movieId     Int
+  movie       Movie     @relation(fields: [movieId], references: [id], onDelete: Cascade)
+  scrapeRunId Int
+  scrapeRun   ScrapeRun @relation(fields: [scrapeRunId], references: [id], onDelete: Cascade)
+  source      String
+  sourceUrl   String
+  author      String?
+  title       String?
+  rating      String?
+  content     String
+  publishedAt String?
+  createdAt   DateTime  @default(now()) @onCreate(now())
+
+  @@index([movieId, source])
+  @@index([scrapeRunId])
 }
