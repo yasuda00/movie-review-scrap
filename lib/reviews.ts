@@ -100,8 +100,10 @@ export function normalizeReviewUrl(
 
   if (source === "rotten_tomatoes") {
     const movieMatch = /^(\/m\/[^/]+)/i.exec(path);
-    if (movieMatch && !path.toLowerCase().includes("/reviews")) {
-      return `https://www.rottentomatoes.com${movieMatch[1]}/reviews`;
+    if (movieMatch) {
+      // RT's /reviews subpages load reviews client-side (empty spinner in Firecrawl);
+      // the canonical /m/<slug> page server-renders both critic and audience reviews.
+      return `https://www.rottentomatoes.com${movieMatch[1]}`;
     }
     return parsed.toString();
   }
