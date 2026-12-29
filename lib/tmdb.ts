@@ -50,6 +50,33 @@ const tmdbMovieDetailSchema = z.object({
     .optional(),
 });
 
+const tmdbReviewItemSchema = z.object({
+  author: z.string().nullable().optional(),
+  author_details: z
+    .object({
+      username: z.string().nullable().optional(),
+      rating: z.number().nullable().optional(),
+    })
+    .optional(),
+  content: z.string(),
+  created_at: z.string().nullable().optional(),
+  url: z.string().nullable().optional(),
+});
+
+const tmdbReviewsResponseSchema = z.object({
+  page: z.number().int().positive(),
+  total_pages: z.number().int().nonnegative(),
+  results: z.array(tmdbReviewItemSchema),
+});
+
+export interface TmdbMovieReview {
+  author: string | null;
+  rating: string | null;
+  content: string;
+  publishedAt: string | null;
+  sourceUrl: string;
+}
+
 export interface TmdbMovieSummary {
   tmdbId: number;
   title: string;
@@ -181,4 +208,59 @@ export async function getTmdbMovieDetails(
         ? Number(item.vote_average.toFixed(1))
         : null,
   };
+}
+
+export function buildTmdbReviewsPageUrl(tmdbId: number): string {
+  return `https://www.themoviedb.org/movie/${tmdbId}/reviews`;
+}
+
+export async function getTmdbMovieReviews(
+  tmdbId: number,
+  maxPages = 5
+): Promise<TmdbMovieReview[]> {
+  const defaultUrl = buildTmdbReviewsPageUrl(tmdbId);
+  const collected: TmdbMovieReview[] = [];
+  const seen = new Set<string>();
+
+  let page = 1;
+  let totalPages = 1;
+
+  while (page <= totalPages && page <= maxPages) {
+    const raw = await fetchTmdbJson(`/movie/${tmdbId}/reviews`, {
+      language: "en-US",
+      page: String(page),
+    });
+    const parsed = tmdbReviewsResponseSchema.parse(raw);
+    totalPages = parsed.total_pages;
+
+    for (const item of parsed.results) {
+      const content = item.content.trim();
+      if (content.length < 15) continue;
+
+      const dedupeKey = content.slice(0, 120).toLowerCase();
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const ratingVal = item.author_details?.rating;
+      const author =
+        item.author?.trim() || item.author_details?.username?.trim() || null;
+      const publishedAt = item.created_at?.slice(0, 10) || null;
+
+      collected.push({
+        author,
+        rating:
+          typeof ratingVal === "number" && Number.isFinite(ratingVal)
+            ? `${ratingVal}/10`
+            : null,
+        content,
+        publishedAt,
+        sourceUrl: item.url?.trim() || defaultUrl,
+      });
+    }
+
+    if (parsed.results.length === 0) break;
+    page += 1;
+  }
+
+  return collected;
 }

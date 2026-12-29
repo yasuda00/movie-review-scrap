@@ -240,7 +240,7 @@ export function MovieReviewWorkspace({
       }
 
       toast.success("Scrape queued", {
-        description: `Collecting reviews for "${title}" from IMDb, Rotten Tomatoes, Metacritic, and Letterboxd.`,
+        description: `Saved TMDB reviews for "${title}" and dispatched GitHub Actions for IMDb, Rotten Tomatoes, Metacritic, and Letterboxd.`,
       });
 
       setSelectedRunId(data.scrapeRunId);
@@ -256,6 +256,7 @@ export function MovieReviewWorkspace({
 
   const reviewsBySource = useMemo(() => {
     const map: Record<ReviewSource, ReviewRecord[]> = {
+      tmdb: [],
       imdb: [],
       rotten_tomatoes: [],
       metacritic: [],
@@ -289,7 +290,7 @@ export function MovieReviewWorkspace({
         <Card.Header>
           <Card.Title>Search Movies</Card.Title>
           <Card.Description>
-            Search via TMDB, then scrape reviews in parallel from IMDb, Rotten Tomatoes, Metacritic, and Letterboxd.
+            Search via TMDB to save free TMDB reviews immediately and scrape IMDb, Rotten Tomatoes, Metacritic, and Letterboxd in parallel.
           </Card.Description>
         </Card.Header>
         <Card.Content className="flex flex-col gap-4">
@@ -441,7 +442,7 @@ export function MovieReviewWorkspace({
               </div>
             ) : recentRuns.length === 0 ? (
               <p className="py-4 text-sm text-muted">
-                No scrapes yet. Search for a movie above to pull reviews from all four platforms.
+                No scrapes yet. Search for a movie above to pull reviews across all platforms.
               </p>
             ) : (
               recentRuns.map((run) => {
@@ -499,7 +500,7 @@ export function MovieReviewWorkspace({
                 {activeRun
                   ? `${activeRun.reviews.length} review${
                       activeRun.reviews.length === 1 ? "" : "s"
-                    } collected across 4 platforms`
+                    } collected across ${REVIEW_SOURCES.length} platforms`
                   : "Pick a movie scrape from the left or start a new one above."}
               </Card.Description>
             </div>
@@ -545,7 +546,7 @@ export function MovieReviewWorkspace({
               </div>
             ) : !activeRun ? (
               <p className="py-8 text-sm text-muted">
-                Reviews from IMDb, Rotten Tomatoes, Metacritic, and Letterboxd will appear here.
+                Reviews from TMDB, IMDb, Rotten Tomatoes, Metacritic, and Letterboxd will appear here.
               </p>
             ) : (
               <>
@@ -584,7 +585,7 @@ export function MovieReviewWorkspace({
                             <p className="text-xs text-muted">
                               {state?.status === "scraping" ||
                               state?.status === "pending"
-                                ? "Waiting for Firecrawl..."
+                                ? "Waiting for GitHub Actions..."
                                 : "No source URL"}
                             </p>
                           ) : null}

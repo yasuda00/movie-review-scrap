@@ -2,13 +2,23 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/prisma/db";
 import { auth } from "@/lib/auth/server";
-import { inngest, movieReviewsScrapeRequested } from "@/lib/inngest/client";
-import { createInitialSourceStatuses } from "@/lib/reviews";
+import {
+  GitHubApiError,
+  GitHubConfigError,
+  dispatchScrapeWorkflow,
+} from "@/lib/github";
+import {
+  createInitialSourceStatuses,
+  type SourceStatus,
+} from "@/lib/reviews";
 import {
   TmdbApiError,
   TmdbConfigError,
   buildTmdbPosterUrl,
+  buildTmdbReviewsPageUrl,
   getTmdbMovieDetails,
+  getTmdbMovieReviews,
+  type TmdbMovieReview,
 } from "@/lib/tmdb";
 
 const createScrapeSchema = z.object({
@@ -60,6 +70,28 @@ export async function POST(request: Request) {
     );
   }
 
+  const tmdbReviewsUrl = buildTmdbReviewsPageUrl(details.tmdbId);
+  let tmdbReviews: TmdbMovieReview[] = [];
+  let tmdbStatus: SourceStatus;
+
+  try {
+    tmdbReviews = await getTmdbMovieReviews(details.tmdbId);
+    tmdbStatus = {
+      status: "completed",
+      url: tmdbReviewsUrl,
+      count: tmdbReviews.length,
+      error: null,
+    };
+  } catch (err) {
+    tmdbStatus = {
+      status: "failed",
+      url: tmdbReviewsUrl,
+      count: 0,
+      error:
+        err instanceof Error ? err.message : "Failed to load TMDB reviews.",
+    };
+  }
+
   const existingMovie = await db.orm.public.Movie.where({
     tmdbId: details.tmdbId,
   }).first();
@@ -90,28 +122,43 @@ export async function POST(request: Request) {
     );
   }
 
-  const scrapeRun = await db.orm.public.ScrapeRun.create({
-    movieId: movie.id,
-    requestedBy: user.id,
-    status: "queued",
-    sourceStatuses: createInitialSourceStatuses("pending"),
-    error: null,
+  const scrapeRun = await db.transaction(async (tx) => {
+    const run = await tx.orm.public.ScrapeRun.create({
+      movieId: movie.id,
+      requestedBy: user.id,
+      status: "queued",
+      sourceStatuses: createInitialSourceStatuses("pending", tmdbStatus),
+      error: null,
+    });
+
+    for (const review of tmdbReviews) {
+      await tx.orm.public.Review.create({
+        movieId: movie.id,
+        scrapeRunId: run.id,
+        source: "tmdb",
+        sourceUrl: review.sourceUrl,
+        author: review.author,
+        title: null,
+        rating: review.rating,
+        content: review.content,
+        publishedAt: review.publishedAt,
+      });
+    }
+
+    return run;
   });
 
   try {
-    const { ids } = await inngest.send(
-      movieReviewsScrapeRequested.create({
-        scrapeRunId: scrapeRun.id,
-        movieId: movie.id,
-        requestedBy: user.id,
-      })
-    );
+    await dispatchScrapeWorkflow({
+      scrapeRunId: scrapeRun.id,
+      movieId: movie.id,
+    });
 
     return NextResponse.json(
       {
         ok: true,
         scrapeRunId: scrapeRun.id,
-        eventIds: ids,
+        tmdbReviewCount: tmdbReviews.length,
         movie: {
           ...movie,
           posterUrl: buildTmdbPosterUrl(movie.posterPath),
@@ -121,11 +168,28 @@ export async function POST(request: Request) {
     );
   } catch (err) {
     const message =
-      err instanceof Error ? err.message : "Failed to enqueue scrape job.";
+      err instanceof Error
+        ? err.message
+        : "Failed to dispatch GitHub Actions scrape workflow.";
+
     await db.orm.public.ScrapeRun.where({ id: scrapeRun.id }).updateFirst({
       status: "failed",
       error: message,
     });
-    return NextResponse.json({ error: message }, { status: 500 });
+
+    const status =
+      err instanceof GitHubConfigError
+        ? 503
+        : err instanceof GitHubApiError
+          ? 502
+          : 500;
+
+    return NextResponse.json(
+      {
+        error: message,
+        scrapeRunId: scrapeRun.id,
+      },
+      { status }
+    );
   }
 }

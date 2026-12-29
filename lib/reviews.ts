@@ -1,11 +1,15 @@
 import { z } from "zod";
 
-export const REVIEW_SOURCES = [
+export const SCRAPE_SOURCES = [
   "imdb",
   "rotten_tomatoes",
   "metacritic",
   "letterboxd",
 ] as const;
+
+export type ScrapeSource = (typeof SCRAPE_SOURCES)[number];
+
+export const REVIEW_SOURCES = ["tmdb", ...SCRAPE_SOURCES] as const;
 
 export type ReviewSource = (typeof REVIEW_SOURCES)[number];
 
@@ -13,6 +17,11 @@ export const REVIEW_SOURCE_META: Record<
   ReviewSource,
   { label: string; domain: string; searchHint: string }
 > = {
+  tmdb: {
+    label: "TMDB",
+    domain: "themoviedb.org",
+    searchHint: "reviews",
+  },
   imdb: {
     label: "IMDb",
     domain: "imdb.com",
@@ -47,9 +56,16 @@ export type SourceStatus = {
 export type SourceStatuses = Record<ReviewSource, SourceStatus>;
 
 export function createInitialSourceStatuses(
-  initialState: SourceScrapeState = "pending"
+  initialState: SourceScrapeState = "pending",
+  tmdbStatus?: SourceStatus
 ): SourceStatuses {
   return {
+    tmdb: tmdbStatus ?? {
+      status: initialState,
+      url: null,
+      count: 0,
+      error: null,
+    },
     imdb: { status: initialState, url: null, count: 0, error: null },
     rotten_tomatoes: { status: initialState, url: null, count: 0, error: null },
     metacritic: { status: initialState, url: null, count: 0, error: null },
@@ -63,6 +79,7 @@ export const extractedReviewItemSchema = z.object({
   rating: z.string().nullable().optional(),
   content: z.string().min(1),
   publishedAt: z.string().nullable().optional(),
+  sourceUrl: z.string().nullable().optional(),
 });
 
 export const extractedReviewsPayloadSchema = z.object({
@@ -101,19 +118,14 @@ export function normalizeReviewUrl(
   if (source === "rotten_tomatoes") {
     const movieMatch = /^(\/m\/[^/]+)/i.exec(path);
     if (movieMatch) {
-      // RT's /reviews subpages load reviews client-side (empty spinner in Firecrawl);
-      // the canonical /m/<slug> page server-renders both critic and audience reviews.
-      return `https://www.rottentomatoes.com${movieMatch[1]}`;
+      return `https://www.rottentomatoes.com${movieMatch[1]}/reviews`;
     }
     return parsed.toString();
   }
 
   if (source === "metacritic") {
     const movieMatch = /^(\/movie\/[^/]+)/i.exec(path);
-    if (
-      movieMatch &&
-      !path.toLowerCase().includes("reviews")
-    ) {
+    if (movieMatch && !path.toLowerCase().includes("reviews")) {
       return `https://www.metacritic.com${movieMatch[1]}/user-reviews/`;
     }
     return parsed.toString();
@@ -165,6 +177,7 @@ export function pickBestSourceUrl(
   if (candidates.length === 0) return null;
 
   const rootPatterns: Record<ReviewSource, RegExp> = {
+    tmdb: /^\/movie\/\d+/i,
     imdb: /^\/title\/tt\d+/i,
     rotten_tomatoes: /^\/m\/[^/]+/i,
     metacritic: /^\/movie\/[^/]+/i,
@@ -172,6 +185,7 @@ export function pickBestSourceUrl(
   };
 
   const reviewPatterns: Record<ReviewSource, RegExp> = {
+    tmdb: /^\/movie\/\d+\/reviews/i,
     imdb: /^\/title\/tt\d+\/reviews/i,
     rotten_tomatoes: /^\/m\/[^/]+\/reviews/i,
     metacritic: /^\/movie\/[^/]+\/(user|critic)-reviews/i,

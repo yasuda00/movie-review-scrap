@@ -68,7 +68,7 @@ async function DashboardContent() {
             Movie Review Scraper
           </h1>
           <p className="text-sm text-muted">
-            Search any movie with TMDB and gather reviews from IMDb, Rotten Tomatoes, Metacritic, and Letterboxd.
+            Search any movie with TMDB and gather reviews from TMDB, IMDb, Rotten Tomatoes, Metacritic, and Letterboxd.
           </p>
         </section>
 
