@@ -53,27 +53,56 @@ export async function dispatchScrapeWorkflow(params: {
   const { token, owner, repo, workflowId, ref } = getGitHubWorkflowConfig();
   const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/${encodeURIComponent(workflowId)}/dispatches`;
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      ref,
-      inputs: {
-        scrape_run_id: String(params.scrapeRunId),
-        movie_id: String(params.movieId),
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
       },
-    }),
-    cache: "no-store",
-  });
+      body: JSON.stringify({
+        ref,
+        inputs: {
+          scrape_run_id: String(params.scrapeRunId),
+          movie_id: String(params.movieId),
+        },
+      }),
+      cache: "no-store",
+    });
+  } catch (err) {
+    console.error(
+      "[github:dispatch]",
+      JSON.stringify({
+        stage: "network",
+        repo: `${owner}/${repo}`,
+        workflowId,
+        ref,
+        scrapeRunId: params.scrapeRunId,
+        movieId: params.movieId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    throw err;
+  }
 
   if (!response.ok) {
     const bodyText = await response.text().catch(() => "");
     const detail = bodyText.trim().slice(0, 240);
+    console.error(
+      "[github:dispatch]",
+      JSON.stringify({
+        stage: "http_error",
+        repo: `${owner}/${repo}`,
+        workflowId,
+        ref,
+        scrapeRunId: params.scrapeRunId,
+        movieId: params.movieId,
+        status: response.status,
+      })
+    );
     throw new GitHubApiError(
       detail
         ? `GitHub workflow_dispatch failed (${response.status}): ${detail}`

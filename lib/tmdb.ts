@@ -137,12 +137,29 @@ function getAuthRequestConfig(path: string, params: Record<string, string>) {
 
 async function fetchTmdbJson(path: string, params: Record<string, string>) {
   const { url, headers } = getAuthRequestConfig(path, params);
-  const response = await fetch(url, {
-    headers,
-    cache: "no-store",
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers,
+      cache: "no-store",
+    });
+  } catch (err) {
+    console.error(
+      "[tmdb]",
+      JSON.stringify({
+        stage: "network",
+        path,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    throw err;
+  }
 
   if (!response.ok) {
+    console.error(
+      "[tmdb]",
+      JSON.stringify({ stage: "http_error", path, status: response.status })
+    );
     throw new TmdbApiError(
       `TMDB request failed with status ${response.status}`,
       response.status

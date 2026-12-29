@@ -25,6 +25,24 @@ const createScrapeSchema = z.object({
   tmdbId: z.number().int().positive(),
 });
 
+function logScrapeError(
+  stage: string,
+  err: unknown,
+  context: Record<string, unknown> = {}
+) {
+  const payload = {
+    stage,
+    ...context,
+    errorName: err instanceof Error ? err.name : typeof err,
+    message: err instanceof Error ? err.message : String(err),
+    status:
+      err instanceof TmdbApiError || err instanceof GitHubApiError
+        ? err.status
+        : undefined,
+  };
+  console.error("[movies/scrape]", JSON.stringify(payload));
+}
+
 export async function POST(request: Request) {
   const { data } = await auth.getSession();
   const user = data?.user;
@@ -52,6 +70,10 @@ export async function POST(request: Request) {
   try {
     details = await getTmdbMovieDetails(parsed.data.tmdbId);
   } catch (err) {
+    logScrapeError("tmdb_details", err, {
+      tmdbId: parsed.data.tmdbId,
+      userId: user.id,
+    });
     if (err instanceof TmdbConfigError) {
       return NextResponse.json(
         { error: err.message, code: "TMDB_NOT_CONFIGURED" },
@@ -83,6 +105,10 @@ export async function POST(request: Request) {
       error: null,
     };
   } catch (err) {
+    logScrapeError("tmdb_reviews", err, {
+      tmdbId: details.tmdbId,
+      userId: user.id,
+    });
     tmdbStatus = {
       status: "failed",
       url: tmdbReviewsUrl,
@@ -92,61 +118,79 @@ export async function POST(request: Request) {
     };
   }
 
-  const existingMovie = await db.orm.public.Movie.where({
-    tmdbId: details.tmdbId,
-  }).first();
+  let movie;
+  let scrapeRun;
+  try {
+    const existingMovie = await db.orm.public.Movie.where({
+      tmdbId: details.tmdbId,
+    }).first();
 
-  const movie = existingMovie
-    ? await db.orm.public.Movie.where({ id: existingMovie.id }).updateFirst({
-        imdbId: details.imdbId,
-        title: details.title,
-        releaseYear: details.releaseYear,
-        overview: details.overview,
-        posterPath: details.posterPath,
-        tmdbRating: details.tmdbRating,
-      })
-    : await db.orm.public.Movie.create({
+    const savedMovie = existingMovie
+      ? await db.orm.public.Movie.where({ id: existingMovie.id }).updateFirst({
+          imdbId: details.imdbId,
+          title: details.title,
+          releaseYear: details.releaseYear,
+          overview: details.overview,
+          posterPath: details.posterPath,
+          tmdbRating: details.tmdbRating,
+        })
+      : await db.orm.public.Movie.create({
+          tmdbId: details.tmdbId,
+          imdbId: details.imdbId,
+          title: details.title,
+          releaseYear: details.releaseYear,
+          overview: details.overview,
+          posterPath: details.posterPath,
+          tmdbRating: details.tmdbRating,
+        });
+
+    if (!savedMovie) {
+      logScrapeError("db_upsert_movie", new Error("Movie upsert returned null"), {
         tmdbId: details.tmdbId,
-        imdbId: details.imdbId,
-        title: details.title,
-        releaseYear: details.releaseYear,
-        overview: details.overview,
-        posterPath: details.posterPath,
-        tmdbRating: details.tmdbRating,
+        userId: user.id,
+      });
+      return NextResponse.json(
+        { error: "Failed to save movie record." },
+        { status: 500 }
+      );
+    }
+
+    movie = savedMovie;
+    scrapeRun = await db.transaction(async (tx) => {
+      const run = await tx.orm.public.ScrapeRun.create({
+        movieId: savedMovie.id,
+        requestedBy: user.id,
+        status: "queued",
+        sourceStatuses: createInitialSourceStatuses("pending", tmdbStatus),
+        error: null,
       });
 
-  if (!movie) {
+      for (const review of tmdbReviews) {
+        await tx.orm.public.Review.create({
+          movieId: savedMovie.id,
+          scrapeRunId: run.id,
+          source: "tmdb",
+          sourceUrl: review.sourceUrl,
+          author: review.author,
+          title: null,
+          rating: review.rating,
+          content: review.content,
+          publishedAt: review.publishedAt,
+        });
+      }
+
+      return run;
+    });
+  } catch (err) {
+    logScrapeError("db_persist", err, {
+      tmdbId: details.tmdbId,
+      userId: user.id,
+    });
     return NextResponse.json(
-      { error: "Failed to save movie record." },
+      { error: "Failed to save scrape run." },
       { status: 500 }
     );
   }
-
-  const scrapeRun = await db.transaction(async (tx) => {
-    const run = await tx.orm.public.ScrapeRun.create({
-      movieId: movie.id,
-      requestedBy: user.id,
-      status: "queued",
-      sourceStatuses: createInitialSourceStatuses("pending", tmdbStatus),
-      error: null,
-    });
-
-    for (const review of tmdbReviews) {
-      await tx.orm.public.Review.create({
-        movieId: movie.id,
-        scrapeRunId: run.id,
-        source: "tmdb",
-        sourceUrl: review.sourceUrl,
-        author: review.author,
-        title: null,
-        rating: review.rating,
-        content: review.content,
-        publishedAt: review.publishedAt,
-      });
-    }
-
-    return run;
-  });
 
   try {
     await dispatchScrapeWorkflow({
@@ -172,10 +216,24 @@ export async function POST(request: Request) {
         ? err.message
         : "Failed to dispatch GitHub Actions scrape workflow.";
 
-    await db.orm.public.ScrapeRun.where({ id: scrapeRun.id }).updateFirst({
-      status: "failed",
-      error: message,
+    logScrapeError("github_dispatch", err, {
+      scrapeRunId: scrapeRun.id,
+      movieId: movie.id,
+      tmdbId: details.tmdbId,
+      userId: user.id,
     });
+
+    try {
+      await db.orm.public.ScrapeRun.where({ id: scrapeRun.id }).updateFirst({
+        status: "failed",
+        error: message,
+      });
+    } catch (updateErr) {
+      logScrapeError("db_mark_failed", updateErr, {
+        scrapeRunId: scrapeRun.id,
+        movieId: movie.id,
+      });
+    }
 
     const status =
       err instanceof GitHubConfigError
